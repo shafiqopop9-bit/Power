@@ -223,7 +223,7 @@ canvas{display:block;width:100%;height:100%}
       <button class="btn alt" id="lt-export">COPY CSV</button>
       <button class="btn alt" id="lt-clear">CLEAR TRACK</button>
     </div>
-    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Signal fires only when p_cal >= p_req × 1.2 AND EV &gt; 0 AND metaSamples ≥ 30. Blocked signals tracked for comparison.</div>
+    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Signal fires only when p_cal >= p_req × safety AND EV &gt; 0 AND metaSamples ≥ 30. Blocked signals tracked for comparison.</div>
   </div>
 </section>
 
@@ -304,6 +304,7 @@ const CAL_NBINS=10, CAL_PRIOR=10, ROLL_MAX=20, COST=0.0014;
 
 let agents=[], metaW=new Float32Array(N_META), metaSamples=0;
 let calBins=[], rollWins=[], pending=[], gen=1, barsSinceEvolve=0, prng=12345;
+let cfgBaseThr=0.60, cfgSafety=1.2;
 
 function rand(){ prng=(prng*1664525+1013904223)>>>0; return prng/4294967296; }
 function resetState(){
@@ -494,7 +495,7 @@ function processBar(cs, ind, i, obi, mtf15T, mtf1hT, horizon, simulate){
   const feat12=computeFeatures(cs, ind, i, obi, mtf15T, mtf1hT);
   const primary=vote(feat12);
   let signal=null;
-  if(primary.action!==0 && primary.conf>=0.60){
+  if(primary.action!==0 && primary.conf>=cfgBaseThr){
     const regime=detectRegime(a/cs[i].c, (ind.e12[i]-ind.e26[i])/cs[i].c);
     const roll=rollingWin();
     const mf=metaFeatures(primary.conf, primary.action, feat12, regime, roll);
@@ -505,9 +506,9 @@ function processBar(cs, ind, i, obi, mtf15T, mtf1hT, horizon, simulate){
     const ev=pCal*(targetPct-COST)+(1-pCal)*(-stopPct-COST);
     let gate='BLOCK', gateReason='';
     if(metaSamples<META_WARMUP){ gate='WARM'; gateReason='meta warmup '+metaSamples+'/'+META_WARMUP; }
-    else if(pCal<pReq*1.2){ gate='BLOCK'; gateReason='pCal '+pCal.toFixed(3)+' < '+(pReq*1.2).toFixed(3); }
+    else if(pCal<pReq*cfgSafety){ gate='BLOCK'; gateReason='pCal '+pCal.toFixed(3)+' < '+(pReq*cfgSafety).toFixed(3); }
     else if(ev<=0){ gate='BLOCK'; gateReason='EV '+pct(ev)+' <= 0'; }
-    else { gate='FIRE'; gateReason='pCal '+pCal.toFixed(3)+' >= '+(pReq*1.2).toFixed(3)+' · EV '+pct(ev); }
+    else { gate='FIRE'; gateReason='pCal '+pCal.toFixed(3)+' >= '+(pReq*cfgSafety).toFixed(3)+' · EV '+pct(ev); }
     signal={action:primary.action, conf:primary.conf, pRaw, pCal, pReq, ev, gate, gateReason, stopPct, targetPct, atr:a, regime, metaFeatures:mf, feat12, votes:primary.votes, barT:cs[i].t, entry:cs[i].c};
     if(simulate && i+horizon<cs.length){
       const sim=simulateTrade(cs, i, primary.action, cs[i].c, a, horizon);
@@ -622,6 +623,8 @@ function runBacktest(cs, mtf15T, mtf1hT, obi, horizon){
 
 self.onmessage=function(e){
   const m=e.data;
+  if(typeof m.baseThr==='number') cfgBaseThr=m.baseThr;
+  if(typeof m.safety==='number') cfgSafety=m.safety;
   if(m.cmd==='init'){
     resetState(); initAgents(N_AGENTS);
     if(m.candles.length>80){
@@ -667,7 +670,6 @@ let livePrice = 0, chg24 = 0, obi = 0.5;
 let ws = null, wsFails = 0, pollTimer = null, depthTimer = null, mtfTimer = null, tickTimer = null;
 let bookSnaps = [], btResult = null, btRunning = false;
 let lastSignal = null, lastPrimary = null, metaW = null, metaSamples = 0;
-let lastBtW = null;
 let lastPriceUI = 0, lastEqPush = 0;
 
 const CFG_DEF = {leverage:20, sizing:'fixed', safety:1.2, baseThr:0.60, regimeFilter:false, riskGuard:true, alert:true, sniper:false};
@@ -856,7 +858,8 @@ function updateSignalUI(){
   if (!lastPrimary) return;
   const a = $('#sig-action');
   const sig = lastSignal;
-  const action = sig ? (sig.action === 1 ? 'BUY' : 'SELL') : 'HOLD';
+  const fired = sig && sig.gate === 'FIRE';
+  const action = fired ? (sig.action === 1 ? 'BUY' : 'SELL') : 'HOLD';
   a.textContent = action; a.className = action;
   const tot = lastPrimary.totW || 1;
   $('#sb-buy').style.width = (lastPrimary.buyW / tot * 100) + '%';
@@ -878,7 +881,8 @@ function updateSignalUI(){
   } else {
     $('#ev-pcal').textContent = '—'; $('#ev-preq').textContent = '—';
     $('#ev-ev').textContent = '—'; $('#ev-praw').textContent = '—';
-    const g = $('#gate'); g.className = 'gate block'; g.textContent = 'NO PRIMARY SIGNAL (conf < 60%)';
+    const g = $('#gate'); g.className = 'gate block';
+    g.textContent = 'NO PRIMARY SIGNAL (conf < ' + Math.round(config.baseThr*100) + '%)';
   }
   $('#sig-info').textContent = 'B ' + ((lastPrimary.buyW / tot) * 100).toFixed(0) + '% · S ' + ((lastPrimary.sellW / tot) * 100).toFixed(0) + '% · H ' + ((lastPrimary.holdW / tot) * 100).toFixed(0) + '% · GEN ' + (lastPrimary.gen || '—') + ' · BEST ' + ((lastPrimary.bestFit || 0).toFixed(1));
   if (paper.pos !== 0){
@@ -1161,12 +1165,10 @@ function renderBtResult(m){
   set('#bt-dd', g.N ? '-'+g.dd.toFixed(1)+'%' : '—', 'bad');
   const ci = m.gatedCI;
   set('#bt-ci', g.N ? (ci.lo>=0?'+':'')+ci.lo.toFixed(2)+'% … '+(ci.hi>=0?'+':'')+ci.hi.toFixed(2)+'%' : '—', ci.lo > 0 ? 'good' : 'bad');
-  // scorecard
   function row(name, x){
     return '<tr><td>'+name+'</td><td>'+x.N+'</td><td>'+(x.N?x.win.toFixed(0)+'%':'—')+'</td><td>'+(x.N?(x.exp>=0?'+':'')+x.exp.toFixed(2)+'%':'—')+'</td></tr>';
   }
   $('#bt-score').innerHTML = '<tr><th>SET</th><th>N</th><th>WIN</th><th>EXP</th></tr>' + row('ALL PRIMARY (no gate)', a) + row('GATED (fired)', g);
-  // calibration
   if (m.calibration && m.calibration.length){
     $('#bt-cal').innerHTML = m.calibration.map(c => Math.round(c.lo*100)+'-'+Math.min(100,Math.round(c.hi*100))+'%: '+(c.win).toFixed(0)+'% ('+c.n+')').join('<br>');
   } else {
@@ -1210,9 +1212,6 @@ function updatePnlUI(){
   $('#pf-lev').textContent = config.leverage + 'x';
   $('#pf-streak').textContent = paper.lossStreak;
   $('#pf-size').textContent = paper.sizingMode || '—';
-  let g = 'OK'; let cls = 'good';
-  if (paper.halted){ g = 'HALTED'; cls = 'bad'; }
-  else if (Date.now() < paper.cooldownUntil){ g = 'COOLDOWN'; cls = 'mid'; }
   const now = Date.now();
   if (now - lastEqPush > 1000){
     lastEqPush = now; equityHist.push(eq); if (equityHist.length > 300) equityHist.shift();
@@ -1281,7 +1280,7 @@ async function load(){
     updatePriceUI();
     drawChart();
     updatePnlUI(); updateTradeList();
-    worker.postMessage({cmd:'init', candles:closed, mtf15T, mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval]});
+    worker.postMessage({cmd:'init', candles:closed, mtf15T, mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety});
     connectWS();
     if (!mtfTimer) mtfTimer = setInterval(refreshMTF, 60000);
     if (!tickTimer) tickTimer = setInterval(refreshTicker, 60000);
@@ -1343,8 +1342,7 @@ function checkStops(){
 function onBarClose(){
   window._mtf15T = computeMTFTrend(mtf15, closed, INT_MS[interval], INT_MS['15m']);
   window._mtf1hT = computeMTFTrend(mtf1h, closed, INT_MS[interval], INT_MS['1h']);
-  const i = closed.length - 1;
-  worker.postMessage({cmd:'bar', candles:closed, mtf15T: window._mtf15T, mtf1hT: window._mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval]});
+  worker.postMessage({cmd:'bar', candles:closed, mtf15T: window._mtf15T, mtf1hT: window._mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety});
   drawChart();
 }
 function startRestPoll(){
@@ -1398,7 +1396,6 @@ function onWorkerMsg(e){
         logTrack({t: r.barT, sym: symbol, int: interval, dir: r.dir, pCal: r.pCal, pReq: r.pReq, ev: r.ev, entry: r.entry, exit: r.exit, net: r.net, win: r.win, fired: r.fired, reason: r.reason, resolved: true});
       }
     }
-    if (m.primary.bestFit && m.primary.bestFit > 0) window._lastFit = m.primary.bestFit;
   }
   if (m.type === 'btProgress'){ $('#bt-prog').style.width = m.pct + '%'; $('#bt-meta').textContent = 'RUNNING ' + m.pct + '%'; }
   if (m.type === 'btError'){ $('#bt-meta').textContent = m.msg; btRunning = false; $('#bt-run').disabled = false; }
@@ -1422,20 +1419,18 @@ $('#bt-run').onclick = async () => {
     ]);
     const cs = kr.slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5], tbv:+k[9]}));
     const mrClosed = (mr || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
-    let mtfArr = [];
-    if (mtfInt === '15m') mtfArr = mrClosed; else mtfArr = mrClosed;
-    const mtf15T = computeMTFTrend(mtfArr, cs, INT_MS[interval], INT_MS[mtfInt]);
+    const mtf15T = computeMTFTrend(mrClosed, cs, INT_MS[interval], INT_MS[mtfInt]);
     const mtf1hT = new Array(cs.length).fill(0);
     if (!btWorker){
       btWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], {type:'application/javascript'})));
       btWorker.onmessage = onWorkerMsg;
     }
-    btWorker.postMessage({cmd:'bt', candles:cs, mtf15T, mtf1hT, obi, horizon:HZ[interval], intMs:INT_MS[interval]});
+    btWorker.postMessage({cmd:'bt', candles:cs, mtf15T, mtf1hT, obi, horizon:HZ[interval], intMs:INT_MS[interval], baseThr: config.baseThr, safety: config.safety});
   } catch(e){ $('#bt-meta').textContent = 'ERR ' + e.message; btRunning = false; $('#bt-run').disabled = false; }
 };
 
 /* ---------- BUTTONS ---------- */
-$('#sniper-btn').onclick = () => { config.sniper = !config.sniper; saveConfig(); syncHack(); };
+$('#sniper-btn').onclick = () => { config.sniper = !config.sniper; if (config.sniper){ config.baseThr = 0.70; config.safety = 1.5; } saveConfig(); syncHack(); };
 $('#alert-btn').onclick = () => { config.alert = !config.alert; saveConfig(); syncHack(); };
 $('#h-lev').onclick = () => { const arr = [20, 50, 100, 200]; config.leverage = arr[(arr.indexOf(config.leverage) + 1) % arr.length]; saveConfig(); syncHack(); };
 $('#h-size').onclick = () => { const arr = ['fixed', 'mart', 'kelly', 'allin']; config.sizing = arr[(arr.indexOf(config.sizing) + 1) % arr.length]; saveConfig(); syncHack(); };
@@ -1495,6 +1490,17 @@ function buildChips(){
   }
 }
 
+/* ---------- INIT CANVASES (FIX) ---------- */
+function initCanvases(){
+  canvases.chart  = makeCanvas('chart');
+  canvases.brain  = makeCanvas('brain-canvas');
+  canvases.swarm  = makeCanvas('swarm-canvas');
+  canvases.book   = makeCanvas('book-canvas');
+  canvases.cvd    = makeCanvas('cvd-canvas');
+  canvases.bteq   = makeCanvas('bt-eq');
+  canvases.pnleq  = makeCanvas('pnl-eq');
+}
+
 /* ---------- TABS ---------- */
 $$('.tab').forEach(b => {
   b.onclick = () => {
@@ -1529,6 +1535,7 @@ function boot(){
 initCanvases();
 buildChips();
 syncHack();
+renderLiveTrack();
 updateTradeList();
 if (!paper.dayKey){ paper.dayKey = new Date().toISOString().slice(0,10); paper.dayStart = paper.balance || 10000; savePaper(); }
 boot();
