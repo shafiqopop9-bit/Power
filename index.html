@@ -318,6 +318,8 @@ const N_AGENTS=1000, NIN=12, NH1=5, NH2=4, NOUT=3;
 const W1=0, W2=60, W3=80, B1=92, B2=97, B3=101, WSIZE=104;
 const N_META=19, META_WARMUP=30;
 const CAL_NBINS=10, CAL_PRIOR=10, ROLL_MAX=20, COST=0.0014;
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const pct=v=>(v*100).toFixed(2)+'%';
 
 let agents=[], metaW=new Float32Array(N_META), metaSamples=0;
 let calBins=[], rollWins=[], pending=[], gen=1, barsSinceEvolve=0, prng=12345;
@@ -544,7 +546,7 @@ function processBar(cs, ind, i, obi, mtf15T, mtf1hT, horizon, simulate){
       }
     }
   }
-  return {primary, signal};
+  return {primary, signal, feat12};
 }
 
 function resolvePendingLive(cs){
@@ -591,91 +593,115 @@ function resolvePendingLive(cs){
 }
 
 function runBacktest(cs, mtf15T, mtf1hT, obi, horizon){
-  resetState(); initAgents(N_AGENTS);
-  const ind=computeIndicators(cs), n=cs.length;
-  if(n<130){ self.postMessage({type:'btError', msg:'NEED 130+ BARS'}); return; }
-  const allTrades=[], gatedTrades=[], curve=[100];
-  let eq=100;
-  for(let i=80;i<n-1;i++){
-    const res=processBar(cs, ind, i, obi, mtf15T[i], mtf1hT[i], horizon, true);
-    if(res.signal && res.signal.sim){
-      allTrades.push(res.signal.sim);
-      if(res.signal.gate==='FIRE'){
-        gatedTrades.push(res.signal.sim);
-        eq+=res.signal.sim.net*100; curve.push(eq);
+  try{
+    resetState(); initAgents(N_AGENTS);
+    const ind=computeIndicators(cs), n=cs.length;
+    if(n<130){ self.postMessage({type:'btError', msg:'NEED 130+ BARS'}); return; }
+    const allTrades=[], gatedTrades=[], curve=[100];
+    let eq=100;
+    for(let i=80;i<n-1;i++){
+      const res=processBar(cs, ind, i, obi, mtf15T[i]||0, mtf1hT[i]||0, horizon, true);
+      if(res.signal && res.signal.sim){
+        allTrades.push(res.signal.sim);
+        if(res.signal.gate==='FIRE'){
+          gatedTrades.push(res.signal.sim);
+          eq+=res.signal.sim.net*100; curve.push(eq);
+        }
       }
+      barsSinceEvolve++;
+      if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
+      if((i-80)%20===0) self.postMessage({type:'btProgress', pct: Math.round((i-80)/(n-81)*100)});
     }
-    barsSinceEvolve++;
-    if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
-    if((i-80)%20===0) self.postMessage({type:'btProgress', pct: Math.round((i-80)/(n-81)*100)});
-  }
-  function metrics(tr){
-    const N=tr.length; if(!N) return {N:0, win:0, exp:0, pf:0, dd:0};
-    let wins=0, sumW=0, sumL=0, losses=0;
-    for(const t of tr){ if(t.win){wins++; sumW+=t.net;} else {losses++; sumL+=t.net;} }
-    const exp=(sumW+sumL)/N, pf=losses>0?Math.abs(sumW/sumL):(wins>0?99:0);
-    let peak=100, dd=0, eq2=100;
-    for(const t of tr){ eq2+=t.net*100; if(eq2>peak)peak=eq2; const d=(peak-eq2)/peak; if(d>dd)dd=d; }
-    return {N, win:wins/N*100, exp:exp*100, pf, dd:dd*100};
-  }
-  function bootCI(tr, iters){
-    const N=tr.length; if(N<5) return {lo:0, hi:0};
-    const exps=[];
-    for(let it=0;it<iters;it++){
-      let sum=0;
-      for(let i=0;i<N;i++){ const t=tr[Math.floor(Math.random()*N)]; sum+=t.net; }
-      exps.push(sum/N);
+    function metrics(tr){
+      const N=tr.length; if(!N) return {N:0, win:0, exp:0, pf:0, dd:0};
+      let wins=0, sumW=0, sumL=0, losses=0;
+      for(const t of tr){ if(t.win){wins++; sumW+=t.net;} else {losses++; sumL+=t.net;} }
+      const exp=(sumW+sumL)/N, pf=losses>0?Math.abs(sumW/sumL):(wins>0?99:0);
+      let peak=100, dd=0, eq2=100;
+      for(const t of tr){ eq2+=t.net*100; if(eq2>peak)peak=eq2; const d=(peak-eq2)/peak; if(d>dd)dd=d; }
+      return {N, win:wins/N*100, exp:exp*100, pf, dd:dd*100};
     }
-    exps.sort((a,b)=>a-b);
-    return {lo: exps[Math.floor(iters*0.025)]*100, hi: exps[Math.floor(iters*0.975)]*100};
+    function bootCI(tr, iters){
+      const N=tr.length; if(N<5) return {lo:0, hi:0};
+      const exps=[];
+      for(let it=0;it<iters;it++){
+        let sum=0;
+        for(let i=0;i<N;i++){ const t=tr[Math.floor(Math.random()*N)]; sum+=t.net; }
+        exps.push(sum/N);
+      }
+      exps.sort((a,b)=>a-b);
+      return {lo: exps[Math.floor(iters*0.025)]*100, hi: exps[Math.floor(iters*0.975)]*100};
+    }
+    const mAll=metrics(allTrades), mGated=metrics(gatedTrades), ci=bootCI(gatedTrades, 1000);
+    const cal=[];
+    for(let i=0;i<CAL_NBINS;i++){
+      const b=calBins[i];
+      if(b.n>0) cal.push({lo: i/CAL_NBINS, hi: (i+1)/CAL_NBINS, n:b.n, win: b.w/b.n*100});
+    }
+    self.postMessage({type:'btResult', nBars:n, allPrimary:mAll, gated:mGated, gatedCI:ci, calibration:cal, curve, metaSamples, gen});
+  }catch(err){
+    self.postMessage({type:'btError', msg:String(err && err.message || err)});
   }
-  const mAll=metrics(allTrades), mGated=metrics(gatedTrades), ci=bootCI(gatedTrades, 1000);
-  const cal=[];
-  for(let i=0;i<CAL_NBINS;i++){
-    const b=calBins[i];
-    if(b.n>0) cal.push({lo: i/CAL_NBINS, hi: (i+1)/CAL_NBINS, n:b.n, win: b.w/b.n*100});
-  }
-  self.postMessage({type:'btResult', nBars:n, allPrimary:mAll, gated:mGated, gatedCI:ci, calibration:cal, curve, metaSamples, gen});
 }
 
 self.onmessage=function(e){
   const m=e.data;
-  if(typeof m.baseThr==='number') cfgBaseThr=m.baseThr;
-  if(typeof m.safety==='number') cfgSafety=m.safety;
-  if(m.cmd==='init'){
-    resetState(); initAgents(N_AGENTS);
-    if(m.candles.length>80){
-      const ind=computeIndicators(m.candles);
-      const start=Math.max(80, m.candles.length-250);
-      for(let i=start;i<m.candles.length-1;i++){
-        processBar(m.candles, ind, i, m.obi, m.mtf15T[i]||0, m.mtf1hT[i]||0, m.horizon, true);
-        barsSinceEvolve++;
-        if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
+  try{
+    if(typeof m.baseThr==='number') cfgBaseThr=m.baseThr;
+    if(typeof m.safety==='number') cfgSafety=m.safety;
+    if(m.cmd==='init'){
+      resetState(); initAgents(N_AGENTS);
+      if(m.candles && m.candles.length>80){
+        const ind=computeIndicators(m.candles);
+        const start=Math.max(80, m.candles.length-250);
+        for(let i=start;i<m.candles.length-1;i++){
+          processBar(m.candles, ind, i, m.obi, (m.mtf15T&&m.mtf15T[i])||0, (m.mtf1hT&&m.mtf1hT[i])||0, m.horizon, true);
+          barsSinceEvolve++;
+          if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
+        }
+        const li = m.candles.length - 1;
+        const res0 = processBar(m.candles, ind, li, m.obi, (m.mtf15T&&m.mtf15T[li])||0, (m.mtf1hT&&m.mtf1hT[li])||0, m.horizon, false);
+        const bestW0 = agents[res0.primary.bestIdx].w;
+        self.postMessage({
+          type:'bar', initial:true,
+          primary:{action:res0.primary.action, conf:res0.primary.conf, buyW:res0.primary.buyW, sellW:res0.primary.sellW, holdW:res0.primary.holdW, totW:res0.primary.totW, bestFit:res0.primary.bestFit},
+          signal:res0.signal, resolved:[], states:res0.primary.states,
+          bestW:bestW0.buffer, metaW:metaW.slice(), metaSamples, gen, nAgents:N_AGENTS,
+          feat12:res0.feat12
+        }, [res0.primary.states.buffer, bestW0.buffer]);
       }
+      self.postMessage({type:'ready', n:(m.candles&&m.candles.length)||0, metaSamples, gen});
     }
-    self.postMessage({type:'ready', n:m.candles.length, metaSamples, gen});
-  }
-  else if(m.cmd==='bar'){
-    const cs=m.candles;
-    if(cs.length<60) return;
-    const i=cs.length-1;
-    const resolved=resolvePendingLive(cs);
-    const ind=computeIndicators(cs);
-    const res=processBar(cs, ind, i, m.obi, m.mtf15T[i]||0, m.mtf1hT[i]||0, m.horizon, false);
-    if(res.signal){
-      const sig=res.signal;
-      pending.push({signal:sig, barT:cs[i].t, dir:sig.action, entry:cs[i].c,
-        stop: sig.action===1?cs[i].c-1.5*sig.atr:cs[i].c+1.5*sig.atr,
-        target: sig.action===1?cs[i].c+2.5*sig.atr:cs[i].c-2.5*sig.atr,
-        horizon:m.horizon, intMs:m.intMs, votes:sig.votes});
+    else if(m.cmd==='bar'){
+      const cs=m.candles;
+      if(!cs || cs.length<60) return;
+      const i=cs.length-1;
+      const resolved=resolvePendingLive(cs);
+      const ind=computeIndicators(cs);
+      const res=processBar(cs, ind, i, m.obi, (m.mtf15T&&m.mtf15T[i])||0, (m.mtf1hT&&m.mtf1hT[i])||0, m.horizon, false);
+      if(res.signal){
+        const sig=res.signal;
+        pending.push({signal:sig, barT:cs[i].t, dir:sig.action, entry:cs[i].c,
+          stop: sig.action===1?cs[i].c-1.5*sig.atr:cs[i].c+1.5*sig.atr,
+          target: sig.action===1?cs[i].c+2.5*sig.atr:cs[i].c-2.5*sig.atr,
+          horizon:m.horizon, intMs:m.intMs, votes:sig.votes});
+      }
+      barsSinceEvolve++;
+      if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
+      const bestW=agents[res.primary.bestIdx].w;
+      self.postMessage({
+        type:'bar', initial:false,
+        primary:{action:res.primary.action, conf:res.primary.conf, buyW:res.primary.buyW, sellW:res.primary.sellW, holdW:res.primary.holdW, totW:res.primary.totW, bestFit:res.primary.bestFit},
+        signal:res.signal, resolved, states:res.primary.states,
+        bestW:bestW.buffer, metaW:metaW.slice(), metaSamples, gen, nAgents:N_AGENTS,
+        feat12:res.feat12
+      }, [res.primary.states.buffer, bestW.buffer]);
     }
-    barsSinceEvolve++;
-    if(barsSinceEvolve>=4){ evolve(); barsSinceEvolve=0; }
-    const bestW=agents[res.primary.bestIdx].w;
-    self.postMessage({type:'bar', primary:{action:res.primary.action, conf:res.primary.conf, buyW:res.primary.buyW, sellW:res.primary.sellW, holdW:res.primary.holdW, totW:res.primary.totW, bestFit:res.primary.bestFit}, signal:res.signal, resolved, states:res.primary.states, bestW:bestW.buffer, metaW:metaW.slice(), metaSamples, gen, nAgents:N_AGENTS}, [res.primary.states.buffer, bestW.buffer]);
-  }
-  else if(m.cmd==='bt'){
-    runBacktest(m.candles, m.mtf15T, m.mtf1hT, m.obi, m.horizon);
+    else if(m.cmd==='bt'){
+      runBacktest(m.candles, m.mtf15T, m.mtf1hT, m.obi, m.horizon);
+    }
+  }catch(err){
+    self.postMessage({type:'error', msg:String(err && err.message || err)});
   }
 };
 `;
@@ -705,6 +731,7 @@ const saveTrack = () => saveJSON(LS.track, liveTrack.slice(-1000));
 /* ---------- WORKER ---------- */
 let worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], {type:'application/javascript'})));
 worker.onmessage = onWorkerMsg;
+worker.onerror = e => { log('WORKER ERROR: ' + (e.message || 'unknown')); setNet('ERR'); };
 let btWorker = null;
 
 /* ---------- HELPERS ---------- */
@@ -775,7 +802,6 @@ const CH = {
   speech: '', speechT: 0,
   emotion: 'neutral',
   event: '—',
-  lastWin: 0, lastLoss: 0,
   particles: [],
   loopStarted: false
 };
@@ -863,7 +889,6 @@ function updateAgent(dt){
     }
   }
   if (CH.speechT > 0) CH.speechT -= dt;
-  // particles
   for (let i = CH.particles.length - 1; i >= 0; i--){
     const p = CH.particles[i];
     p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 240 * dt; p.life -= dt;
@@ -890,19 +915,14 @@ function drawAgent(){
   const ctx = c.ctx;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   const groundY = H * 0.78;
-  // backdrop grid
   ctx.strokeStyle = 'rgba(0,255,156,.06)'; ctx.lineWidth = 1;
   for (let gx = 0; gx < W; gx += 24){ ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
   for (let gy = 0; gy < H; gy += 24){ ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
-  // ground line
   ctx.strokeStyle = 'rgba(0,255,156,.4)'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(0, groundY); ctx.lineTo(W, groundY); ctx.stroke();
-  // terminal at right
   drawTerminal(ctx, W * 0.74, groundY);
-  // character
   const cx = CH.x * W;
   drawHumanoid(ctx, cx, groundY);
-  // particles
   for (const p of CH.particles){
     const px = p.x * W, py = groundY - (1 - p.y) * H * 0.5;
     const alpha = clamp(p.life / p.maxLife, 0, 1);
@@ -911,7 +931,6 @@ function drawAgent(){
     ctx.beginPath(); ctx.arc(px, py, p.size, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
   }
-  // speech bubble
   if (CH.speechT > 0 && CH.speech){
     drawSpeech(ctx, cx, groundY - 100, CH.speech);
   }
@@ -922,16 +941,13 @@ function drawTerminal(ctx, tx, groundY){
   ctx.strokeStyle = 'rgba(0,255,156,.5)'; ctx.lineWidth = 1.5;
   ctx.strokeRect(x, y, w, h);
   ctx.fillStyle = 'rgba(0,255,156,.05)'; ctx.fillRect(x, y, w, h);
-  // stand
   ctx.beginPath(); ctx.moveTo(tx, y + h); ctx.lineTo(tx, groundY); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(tx - 14, groundY); ctx.lineTo(tx + 14, groundY); ctx.stroke();
-  // screen lines
   ctx.fillStyle = 'rgba(0,255,156,.8)';
   for (let i = 0; i < 4; i++){
     const lw = 6 + Math.random() * 32;
     ctx.fillRect(x + 6, y + 6 + i * 6, lw, 1.5);
   }
-  // label
   ctx.fillStyle = 'rgba(0,255,156,.6)'; ctx.font = '7px monospace'; ctx.textAlign = 'center';
   ctx.fillText('TERMINAL', tx, groundY + 10);
 }
@@ -963,37 +979,25 @@ function drawHumanoid(ctx, x, groundY){
   }
   const skin = CH.emotion === 'happy' ? '#7dffcf' : CH.emotion === 'sad' ? '#ff9aa3' : CH.emotion === 'alert' ? '#ffe08a' : '#a7ffd6';
   ctx.lineCap = 'round';
-  // back leg
   ctx.strokeStyle = 'rgba(0,255,156,.35)';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x + legA, groundY - jump); ctx.stroke();
-  // back arm
-  ctx.strokeStyle = 'rgba(0,255,156,.35)';
   ctx.beginPath(); ctx.moveTo(x, shoulderY); ctx.lineTo(x + armA, shoulderY + 22); ctx.stroke();
-  // torso
   ctx.strokeStyle = '#00ff9c';
   ctx.lineWidth = 4;
   ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x, shoulderY); ctx.stroke();
-  // front leg
-  ctx.strokeStyle = '#00ff9c';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x + legB, groundY - jump); ctx.stroke();
-  // front arm
-  ctx.strokeStyle = '#00ff9c';
   ctx.beginPath(); ctx.moveTo(x, shoulderY); ctx.lineTo(x + armB, shoulderY + 22); ctx.stroke();
-  // head
   ctx.fillStyle = skin;
   ctx.beginPath(); ctx.arc(x, headY, headR, 0, Math.PI * 2); ctx.fill();
-  // visor / eye
   ctx.fillStyle = '#000';
   ctx.fillRect(x + 2 * CH.dir, headY - 2, 6 * CH.dir, 3);
-  // antenna
   ctx.strokeStyle = skin;
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(x, headY - headR); ctx.lineTo(x, headY - headR - 6); ctx.stroke();
   ctx.fillStyle = CH.emotion === 'sad' ? '#ff2e4d' : CH.emotion === 'happy' ? '#00ff9c' : CH.emotion === 'alert' ? '#ffb000' : '#00ff9c';
   ctx.beginPath(); ctx.arc(x, headY - headR - 7, 2.2, 0, Math.PI * 2); ctx.fill();
-  // shadow
   ctx.fillStyle = 'rgba(0,255,156,.15)';
   ctx.beginPath(); ctx.ellipse(x, groundY + 1, 14, 3, 0, 0, Math.PI * 2); ctx.fill();
 }
@@ -1010,13 +1014,11 @@ function drawSpeech(ctx, cx, topY, text){
   if (bx < 4) bx = 4;
   if (bx + bw > ctx.canvas.clientWidth - 4) bx = ctx.canvas.clientWidth - bw - 4;
   if (by < 4) by = 4;
-  // bubble
   ctx.fillStyle = 'rgba(0,20,12,.92)';
   ctx.strokeStyle = '#00ff9c';
   ctx.lineWidth = 1.2;
   roundRect(ctx, bx, by, bw, bh, 5);
   ctx.fill(); ctx.stroke();
-  // tail
   ctx.beginPath();
   ctx.moveTo(cx - 5, by + bh);
   ctx.lineTo(cx, by + bh + 6);
@@ -1026,7 +1028,6 @@ function drawSpeech(ctx, cx, topY, text){
   ctx.fill();
   ctx.strokeStyle = '#00ff9c';
   ctx.beginPath(); ctx.moveTo(cx - 5, by + bh); ctx.lineTo(cx, by + bh + 6); ctx.lineTo(cx + 5, by + bh); ctx.stroke();
-  // text
   ctx.fillStyle = '#00ff9c';
   ctx.textAlign = 'left';
   for (let i = 0; i < lines.length; i++){
@@ -1262,13 +1263,13 @@ function drawChart(){
 const FEAT_NAMES = ['RSI','EMAfs','EMAp','MACD','CVD','VOL','OBI','ATR','BB','ROC','MTF15','MTF1H'];
 const META_NAMES = ['conf','dir','RSI','EMAfs','EMAp','MACD','CVD','VOL','OBI','ATR','BB','ROC','MTF15','MTF1H','VOL_r','TRD_r','CHP_r','rollWin','bias'];
 function updateNeuralUI(){
-  if (!lastSignal) {
+  if (!lastPrimary) {
     $('#brain-meta').textContent = metaSamples + '/30 meta';
     $('#inputs-grid').innerHTML = '';
     return;
   }
-  $('#brain-meta').textContent = 'GEN ' + (lastPrimary.gen || '—') + ' · FIT ' + (lastPrimary.bestFit || 0).toFixed(1);
-  const ins = lastSignal.feat12 || [];
+  $('#brain-meta').textContent = 'GEN ' + (lastPrimary.gen || '—') + ' · FIT ' + (lastPrimary.bestFit || 0).toFixed(1) + ' · META ' + metaSamples + '/30';
+  const ins = window._feat12 || (lastSignal && lastSignal.feat12) || [];
   let html = '';
   for (let i = 0; i < 12; i++){
     const v = ins[i] || 0; const cls = v > 0.15 ? 'good' : v < -0.15 ? 'bad' : 'mid';
@@ -1287,13 +1288,13 @@ function updateNeuralUI(){
   drawBrain();
 }
 function drawBrain(){
-  const c = canvases.brain; if (!c || !lastPrimary || !lastSignal) return;
+  const c = canvases.brain; if (!c || !lastPrimary) return;
   const W = c.cv.clientWidth || 300, H = c.cv.clientHeight || 170, ctx = c.ctx;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (!window._bestW) return;
-  const w = window._bestW, x = lastSignal.feat12 || [];
+  const w = window._bestW, x = window._feat12 || (lastSignal && lastSignal.feat12) || [];
   const h1 = new Float32Array(5), h2 = new Float32Array(4);
-  for (let h = 0; h < 5; h++){ let s = w[92 + h]; for (let i = 0; i < 12; i++) s += x[i] * w[i * 5 + h]; h1[h] = Math.tanh(s); }
+  for (let h = 0; h < 5; h++){ let s = w[92 + h]; for (let i = 0; i < 12; i++) s += (x[i]||0) * w[i * 5 + h]; h1[h] = Math.tanh(s); }
   for (let j = 0; j < 4; j++){ let s = w[97 + j]; for (let h = 0; h < 5; h++) s += h1[h] * w[60 + h * 4 + j]; h2[j] = Math.tanh(s); }
   const out = [0, 0, 0];
   for (let o = 0; o < 3; o++){ let s = w[101 + o]; for (let j = 0; j < 4; j++) s += h2[j] * w[80 + j * 3 + o]; out[o] = s; }
@@ -1663,53 +1664,81 @@ function startRestPoll(){
 /* ---------- WORKER MSG ---------- */
 function onWorkerMsg(e){
   const m = e.data;
+  if (m.type === 'error'){
+    log('WORKER ERR: ' + m.msg);
+    return;
+  }
   if (m.type === 'ready'){
     metaSamples = m.metaSamples || 0;
     log('Worker ready · metaSamples=' + metaSamples + ' · gen=' + m.gen);
     updateSignalUI();
+    return;
   }
   if (m.type === 'bar'){
     lastPrimary = Object.assign({}, m.primary, {gen: m.gen});
-    lastSignal = m.signal;
+    lastSignal = m.signal || null;
     metaSamples = m.metaSamples;
+    if (m.feat12) window._feat12 = m.feat12;
+    else if (m.signal && m.signal.feat12) window._feat12 = m.signal.feat12;
     if (m.metaW) metaW = new Float32Array(m.metaW);
     if (m.bestW) window._bestW = new Float32Array(m.bestW);
     if (m.states) window._states = new Uint8Array(m.states);
     updateSignalUI();
     updateNeuralUI();
     updateSwarmUI();
-    if (lastSignal){
-      if (lastSignal.gate === 'FIRE'){
-        const price = livePrice || lastSignal.entry;
-        const dir = lastSignal.action;
-        if (!(paper.pos === dir && paper.sym === symbol && paper.int === interval)){
-          if (paper.pos !== 0) closePaper(price, 'REVERSE');
-          const ok = openPaper(dir, price, lastSignal);
-          if (ok) agentOnFire(dir, price, lastSignal);
-        } else {
-          agentOnFire(dir, price, lastSignal);
+    if (!m.initial){
+      if (lastSignal){
+        if (lastSignal.gate === 'FIRE'){
+          const price = livePrice || lastSignal.entry;
+          const dir = lastSignal.action;
+          if (!(paper.pos === dir && paper.sym === symbol && paper.int === interval)){
+            if (paper.pos !== 0) closePaper(price, 'REVERSE');
+            const ok = openPaper(dir, price, lastSignal);
+            if (ok) agentOnFire(dir, price, lastSignal);
+          } else {
+            agentOnFire(dir, price, lastSignal);
+          }
+          log('FIRE ' + (dir === 1 ? 'BUY' : 'SELL') + ' @ ' + fmt(price) + ' | pCal ' + lastSignal.pCal.toFixed(3) + ' > ' + (lastSignal.pReq * config.safety).toFixed(3) + ' | EV ' + (lastSignal.ev * 100).toFixed(2) + '%');
+        } else if (lastSignal.gate === 'WARM' || lastSignal.gate === 'BLOCK'){
+          agentOnBlock(lastSignal.gate, lastSignal.gateReason);
         }
-        log('FIRE ' + (dir === 1 ? 'BUY' : 'SELL') + ' @ ' + fmt(price) + ' | pCal ' + lastSignal.pCal.toFixed(3) + ' > ' + (lastSignal.pReq * config.safety).toFixed(3) + ' | EV ' + (lastSignal.ev * 100).toFixed(2) + '%');
-      } else if (lastSignal.gate === 'WARM' || lastSignal.gate === 'BLOCK'){
-        agentOnBlock(lastSignal.gate, lastSignal.gateReason);
+      } else {
+        agentOnHold();
+      }
+      if (m.resolved && m.resolved.length){
+        for (const r of m.resolved){
+          logTrack({t: r.barT, sym: symbol, int: interval, dir: r.dir, pCal: r.pCal, pReq: r.pReq, ev: r.ev, entry: r.entry, exit: r.exit, net: r.net, win: r.win, fired: r.fired, reason: r.reason, resolved: true});
+        }
       }
     } else {
-      agentOnHold();
-    }
-    if (m.resolved && m.resolved.length){
-      for (const r of m.resolved){
-        logTrack({t: r.barT, sym: symbol, int: interval, dir: r.dir, pCal: r.pCal, pReq: r.pReq, ev: r.ev, entry: r.entry, exit: r.exit, net: r.net, win: r.win, fired: r.fired, reason: r.reason, resolved: true});
+      if (lastSignal && lastSignal.gate === 'FIRE'){
+        CH.speech = 'ARMED: FIRE ' + (lastSignal.action === 1 ? 'BUY' : 'SELL') + '\n' + lastSignal.gateReason;
+        CH.speechT = 4;
+        CH.emotion = 'alert';
+        CH.event = 'ARMED FIRE';
+        updateAgentPanel();
+      } else if (lastSignal){
+        agentOnBlock(lastSignal.gate, lastSignal.gateReason);
+      } else {
+        agentOnHold();
       }
     }
+    renderActive();
   }
   if (m.type === 'btProgress'){ $('#bt-prog').style.width = m.pct + '%'; $('#bt-meta').textContent = 'RUNNING ' + m.pct + '%'; }
-  if (m.type === 'btError'){ $('#bt-meta').textContent = m.msg; btRunning = false; $('#bt-run').disabled = false; }
+  if (m.type === 'btError'){ $('#bt-meta').textContent = 'ERR: ' + m.msg; btRunning = false; $('#bt-run').disabled = false; }
   if (m.type === 'btResult'){
     btRunning = false; $('#bt-run').disabled = false; $('#bt-prog').style.width = '100%';
     $('#bt-meta').textContent = 'DONE · ' + m.nBars + ' bars · ' + m.gated.N + ' gated / ' + m.allPrimary.N + ' all';
     btResult = m;
     renderBtResult(m);
   }
+}
+function renderActive(){
+  if ($('#pane-neural').classList.contains('on')) updateNeuralUI();
+  if ($('#pane-swarm').classList.contains('on')) updateSwarmUI();
+  if ($('#pane-book').classList.contains('on')){ drawBook(); updateBookUI(); drawCVD(); }
+  if ($('#pane-pnl').classList.contains('on')){ updatePnlUI(); updateTradeList(); }
 }
 
 /* ---------- BT BUTTON ---------- */
@@ -1729,6 +1758,7 @@ $('#bt-run').onclick = async () => {
     if (!btWorker){
       btWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], {type:'application/javascript'})));
       btWorker.onmessage = onWorkerMsg;
+      btWorker.onerror = err => { $('#bt-meta').textContent = 'WORKER ERR: ' + err.message; btRunning = false; $('#bt-run').disabled = false; };
     }
     btWorker.postMessage({cmd:'bt', candles:cs, mtf15T, mtf1hT, obi, horizon:HZ[interval], intMs:INT_MS[interval], baseThr: config.baseThr, safety: config.safety});
   } catch(e){ $('#bt-meta').textContent = 'ERR ' + e.message; btRunning = false; $('#bt-run').disabled = false; }
@@ -1827,7 +1857,7 @@ $$('.tab').forEach(b => {
 });
 
 /* ---------- BOOT ---------- */
-const BOOT = ['HYDRA TRUTH v2.0 + AGENT', 'mount 1000-agent swarm ........ OK', 'init meta-labeler .............. OK', 'arm EV gate .................... OK', 'spawn live avatar .............. OK', '> SYSTEM READY'];
+const BOOT = ['HYDRA TRUTH v2.1 + AGENT', 'mount 1000-agent swarm ........ OK', 'init meta-labeler .............. OK', 'arm EV gate .................... OK', 'spawn live avatar .............. OK', '> SYSTEM READY'];
 function boot(){
   const el = $('#bootlog'); let out = '', li = 0, ci = 0;
   function step(){
