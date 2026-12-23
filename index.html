@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
-<title>HYDRA // TRUTH+AGENT</title>
+<title>HYDRA // TRUTH SQUAD</title>
 <style>
 :root{--g:#00ff9c;--gd:#00ff9c33;--a:#ffb000;--r:#ff2e4d;--b:#5aa9ff;--bg:#000;--pnl:#020504}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -67,7 +67,7 @@ canvas{display:block;width:100%;height:100%}
 #book-canvas{height:220px}
 #cvd-canvas{height:100px;margin-top:4px}
 #bt-eq,#pnl-eq{height:100px;margin-top:4px}
-#agent-canvas{height:260px;min-height:220px}
+#agent-canvas{height:270px;min-height:230px}
 .inputs{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-top:4px;font-size:8px}
 .inputs div{border:1px solid #0a1a14;padding:2px;text-align:center}
 .inputs span{display:block;opacity:.5;font-size:7px}
@@ -148,7 +148,7 @@ canvas{display:block;width:100%;height:100%}
 
 <section class="pane" id="pane-agent">
   <div class="panel">
-    <div class="phead"><span>AGENT AVATAR · LIVE STATE</span><b id="agent-state-top">PATROL</b></div>
+    <div class="phead"><span>SQUAD AVATAR · 4 HUMANS</span><b id="agent-state-top">PATROL</b></div>
     <canvas id="agent-canvas"></canvas>
     <div class="grid" style="margin-top:4px">
       <div><span>STATE</span><b id="ag-state">PATROL</b></div>
@@ -156,7 +156,7 @@ canvas{display:block;width:100%;height:100%}
       <div><span>LAST EVENT</span><b id="ag-event">—</b></div>
     </div>
     <div style="font-size:7.5px;opacity:.55;margin-top:6px;line-height:1.5">
-      Character reacts to real worker state: PATROL on HOLD, RUSH→WORK on FIRE, CELEBRATE on win, SLUMP on loss. Speech bubbles show real gate reasons (pCal, EV, meta warmup) — no invented text.
+      4 humanoid agents walk with knee/elbow cycles. They react only to real gate events: PATROL on HOLD, RUSH→WORK on FIRE, CELEBRATE on win, SLUMP on loss. Speech bubble shows real pCal/EV/reason.
     </div>
   </div>
 </section>
@@ -221,7 +221,7 @@ canvas{display:block;width:100%;height:100%}
     <div class="phead" style="margin-top:6px"><span>CALIBRATION · p̂ → actual win</span><b>in-sample</b></div>
     <div id="bt-cal" style="font-size:8.5px;line-height:1.6">—</div>
     <canvas id="bt-eq"></canvas>
-    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Entry at close · stop 1.5 ATR / target 2.5 ATR · 0.14% fee+slip round trip · OBI=0.5 neutral · meta-model online trained · bootstrap 1000 × 95% CI.</div>
+    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Entry at close · stop 1.5 ATR / target 2.5 ATR · 0.14% fee+slip round trip · OBI=0.5 neutral · meta online · bootstrap 1000 × 95% CI · MTF 15m + 1h both live features.</div>
   </div>
   <div class="panel">
     <div class="phead"><span>LIVE TRACK (localStorage)</span><b id="lt-meta">—</b></div>
@@ -240,7 +240,7 @@ canvas{display:block;width:100%;height:100%}
       <button class="btn alt" id="lt-export">COPY CSV</button>
       <button class="btn alt" id="lt-clear">CLEAR TRACK</button>
     </div>
-    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Signal fires only when p_cal >= p_req × safety AND EV &gt; 0 AND metaSamples ≥ 30. Blocked signals tracked for comparison.</div>
+    <div style="font-size:7.5px;opacity:.5;margin-top:3px">Signal fires only when p_cal >= p_req × safety AND EV &gt; 0 AND metaSamples ≥ 30 AND regime filter passed if enabled.</div>
   </div>
 </section>
 
@@ -276,10 +276,11 @@ canvas{display:block;width:100%;height:100%}
       <button class="tgl danger" id="h-safety" style="padding:8px;font-size:10px;text-align:left">SAFETY ×</button>
       <button class="tgl danger" id="h-base" style="padding:8px;font-size:10px;text-align:left">BASE THR</button>
       <button class="tgl danger" id="h-regime" style="padding:8px;font-size:10px;text-align:left">REGIME FILTER</button>
+      <button class="tgl danger" id="h-trail" style="padding:8px;font-size:10px;text-align:left">TRAILING STOP</button>
       <button class="tgl danger" id="h-risk" style="padding:8px;font-size:10px;text-align:left">RISK GUARD</button>
     </div>
     <div style="font-size:8px;opacity:.55;margin-top:8px;line-height:1.5;color:var(--r)">
-      Fire = primary action≠HOLD ∧ conf≥BASE ∧ metaSamples≥30 ∧ p_cal ≥ p_req×SAFETY ∧ EV&gt;0 ∧ not halted/cooldown.
+      Fire = primary action≠HOLD ∧ conf≥BASE ∧ metaSamples≥30 ∧ p_cal ≥ p_req×SAFETY ∧ EV&gt;0 ∧ (regime filter if ON) ∧ not halted/cooldown.
     </div>
   </div>
 </section>
@@ -323,7 +324,7 @@ const pct=v=>(v*100).toFixed(2)+'%';
 
 let agents=[], metaW=new Float32Array(N_META), metaSamples=0;
 let calBins=[], rollWins=[], pending=[], gen=1, barsSinceEvolve=0, prng=12345;
-let cfgBaseThr=0.60, cfgSafety=1.2;
+let cfgBaseThr=0.60, cfgSafety=1.2, cfgRegimeFilter=false;
 
 function rand(){ prng=(prng*1664525+1013904223)>>>0; return prng/4294967296; }
 function resetState(){
@@ -525,6 +526,7 @@ function processBar(cs, ind, i, obi, mtf15T, mtf1hT, horizon, simulate){
     const ev=pCal*(targetPct-COST)+(1-pCal)*(-stopPct-COST);
     let gate='BLOCK', gateReason='';
     if(metaSamples<META_WARMUP){ gate='WARM'; gateReason='meta warmup '+metaSamples+'/'+META_WARMUP; }
+    else if(cfgRegimeFilter && regime==='CHOPPY'){ gate='BLOCK'; gateReason='CHOPPY regime filter'; }
     else if(pCal<pReq*cfgSafety){ gate='BLOCK'; gateReason='pCal '+pCal.toFixed(3)+' < '+(pReq*cfgSafety).toFixed(3); }
     else if(ev<=0){ gate='BLOCK'; gateReason='EV '+pct(ev)+' <= 0'; }
     else { gate='FIRE'; gateReason='pCal '+pCal.toFixed(3)+' >= '+(pReq*cfgSafety).toFixed(3)+' · EV '+pct(ev); }
@@ -649,6 +651,7 @@ self.onmessage=function(e){
   try{
     if(typeof m.baseThr==='number') cfgBaseThr=m.baseThr;
     if(typeof m.safety==='number') cfgSafety=m.safety;
+    if(typeof m.regimeFilter==='boolean') cfgRegimeFilter=m.regimeFilter;
     if(m.cmd==='init'){
       resetState(); initAgents(N_AGENTS);
       if(m.candles && m.candles.length>80){
@@ -715,9 +718,9 @@ let bookSnaps = [], btResult = null, btRunning = false;
 let lastSignal = null, lastPrimary = null, metaW = null, metaSamples = 0;
 let lastPriceUI = 0, lastEqPush = 0;
 
-const CFG_DEF = {leverage:20, sizing:'fixed', safety:1.2, baseThr:0.60, regimeFilter:false, riskGuard:true, alert:true, sniper:false};
+const CFG_DEF = {leverage:20, sizing:'fixed', safety:1.2, baseThr:0.60, regimeFilter:false, trailingStop:true, riskGuard:true, alert:true, sniper:false};
 let config = Object.assign({}, CFG_DEF, loadJSON(LS.cfg, {}));
-const PAPER_DEF = {balance:10000, pos:0, entry:0, margin:0, notional:0, lev:20, stop:0, target:0, openedT:0, openFee:0, lossStreak:0, dayKey:'', dayStart:10000, halted:false, cooldownUntil:0, sym:'', int:'', sizingMode:'FIXED'};
+const PAPER_DEF = {balance:10000, pos:0, entry:0, margin:0, notional:0, lev:20, stop:0, target:0, atr:0, openedT:0, openFee:0, lossStreak:0, dayKey:'', dayStart:10000, halted:false, cooldownUntil:0, sym:'', int:'', sizingMode:'FIXED'};
 let paper = Object.assign({}, PAPER_DEF, loadJSON(LS.paper, {}));
 let trades = loadJSON(LS.trades, []);
 let liveTrack = loadJSON(LS.track, []);
@@ -757,7 +760,6 @@ function computeMTFTrend(mtfCandles, mainCandles, intMs, mtfMs){
   }
   return out;
 }
-function mtfInterval(){ return (interval === '15m' || interval === '1h') ? '1h' : '15m'; }
 function log(msg){
   const d = document.createElement('div');
   d.textContent = '[' + new Date().toLocaleTimeString('en-GB',{hour12:false}) + '] ' + msg;
@@ -794,20 +796,19 @@ function makeCanvas(id){
   return obj;
 }
 
-/* ---------- AGENT AVATAR STATE ---------- */
+/* ---------- AGENT SQUAD (4 HUMANS) ---------- */
 const CH = {
-  x: 0.5, targetX: 0.5, dir: 1,
-  state: 'PATROL', stateT: 0,
-  phase: 0,
-  speech: '', speechT: 0,
-  emotion: 'neutral',
-  event: '—',
-  particles: [],
-  loopStarted: false
+  state: 'PATROL', stateT: 0, emotion: 'neutral', event: '—',
+  speech: '', speechT: 0, particles: [], loopStarted: false, pulse: 0
 };
-
+const SQUAD = [
+  { x:0.42, dir:1,  speed:0.055, phase:0.0, color:'#00ff9c', target:0.60, scale:1.00, off:0 },
+  { x:0.28, dir:-1, speed:0.048, phase:1.8, color:'#7dffcf', target:0.665, scale:0.93, off:18 },
+  { x:0.48, dir:1,  speed:0.045, phase:3.4, color:'#00d4aa', target:0.73, scale:0.90, off:36 },
+  { x:0.33, dir:-1, speed:0.060, phase:5.1, color:'#5aa9ff', target:0.795, scale:0.88, off:54 }
+];
 function agentOnFire(dir, price, sig){
-  CH.state = 'RUSH'; CH.targetX = 0.72; CH.stateT = 0;
+  CH.state = 'RUSH'; CH.stateT = 0; CH.pulse = 1;
   CH.emotion = 'alert';
   CH.event = 'FIRE ' + (dir === 1 ? 'BUY' : 'SELL');
   CH.speech = 'FIRE ' + (dir === 1 ? 'BUY' : 'SELL') + ' @ ' + fmt(price) + '\npCal ' + sig.pCal.toFixed(3) + ' · EV ' + (sig.ev * 100).toFixed(2) + '%';
@@ -826,12 +827,6 @@ function agentOnBlock(kind, reason){
 function agentOnHold(){
   if (CH.state === 'PATROL' || CH.state === 'WORK'){ CH.event = 'scanning'; updateAgentPanel(); }
 }
-function agentOnTradeOpen(dir, price){
-  CH.state = 'WORK'; CH.targetX = 0.72; CH.stateT = 0;
-  CH.emotion = 'alert';
-  CH.event = 'OPEN ' + (dir === 1 ? 'LONG' : 'SHORT');
-  updateAgentPanel();
-}
 function agentOnTradeClose(win, netPct){
   CH.state = win ? 'CELEBRATE' : 'SLUMP';
   CH.stateT = 0;
@@ -843,16 +838,16 @@ function agentOnTradeClose(win, netPct){
   updateAgentPanel();
 }
 function spawnParticles(win){
-  const cx = CH.x;
-  for (let i = 0; i < 28; i++){
+  const cx = SQUAD[0].x;
+  for (let i = 0; i < 32; i++){
     const ang = Math.random() * Math.PI * 2;
-    const spd = 60 + Math.random() * 120;
+    const spd = 50 + Math.random() * 140;
     CH.particles.push({
-      x: cx, y: 0.75,
-      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 80,
-      life: 0.9 + Math.random() * 0.6, maxLife: 1.5,
+      x: cx + (Math.random() - 0.5) * 0.15, y: 0.75,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 90,
+      life: 0.8 + Math.random() * 0.8, maxLife: 1.6,
       color: win ? (Math.random() < 0.5 ? '#00ff9c' : '#aaffdd') : (Math.random() < 0.5 ? '#ff2e4d' : '#ffaaaa'),
-      size: 1.5 + Math.random() * 2
+      size: 1.3 + Math.random() * 2.2
     });
   }
 }
@@ -867,31 +862,50 @@ function updateAgentPanel(){
 let agentLastTs = 0;
 function updateAgent(dt){
   CH.stateT += dt;
-  const speed = CH.state === 'RUSH' ? 1.4 : CH.state === 'SLUMP' ? 0.4 : CH.state === 'PATROL' ? 0.7 : 0;
-  CH.phase += dt * speed * 4;
+  if (CH.pulse > 0) CH.pulse = Math.max(0, CH.pulse - dt * 1.5);
+  const targetX = i => [0.60, 0.665, 0.73, 0.795][i];
   if (CH.state === 'PATROL'){
-    CH.x += CH.dir * 0.08 * dt;
-    if (CH.x > 0.55){ CH.x = 0.55; CH.dir = -1; }
-    if (CH.x < 0.15){ CH.x = 0.15; CH.dir = 1; }
+    for (const m of SQUAD){
+      m.x += m.dir * m.speed * dt;
+      m.phase += dt * (m.speed * 75);
+      if (m.x > 0.56){ m.x = 0.56; m.dir = -1; }
+      if (m.x < 0.16){ m.x = 0.16; m.dir = 1; }
+    }
   } else if (CH.state === 'RUSH'){
-    const diff = CH.targetX - CH.x;
-    if (Math.abs(diff) < 0.015){ CH.state = 'WORK'; CH.stateT = 0; CH.dir = 1; updateAgentPanel(); }
-    else { CH.x += Math.sign(diff) * 0.5 * dt; CH.dir = Math.sign(diff) || 1; }
+    let allNear = true;
+    for (let i = 0; i < SQUAD.length; i++){
+      const m = SQUAD[i], tx = targetX(i);
+      const diff = tx - m.x;
+      if (Math.abs(diff) > 0.012){
+        allNear = false;
+        const step = Math.sign(diff) * 0.34 * dt;
+        m.x += Math.abs(step) > Math.abs(diff) ? diff : step;
+        m.dir = Math.sign(diff) || 1;
+        m.phase += dt * 14;
+      }
+    }
+    if (allNear){ CH.state = 'WORK'; CH.stateT = 0; for (const m of SQUAD) m.phase = 0; updateAgentPanel(); }
   } else if (CH.state === 'WORK'){
-    CH.x = 0.72; CH.dir = 1;
+    for (let i = 0; i < SQUAD.length; i++){
+      const m = SQUAD[i], tx = targetX(i);
+      m.x += (tx - m.x) * Math.min(1, dt * 6);
+      m.dir = 1;
+    }
   } else if (CH.state === 'CELEBRATE' || CH.state === 'SLUMP'){
-    if (CH.stateT > 2.5){
+    if (CH.stateT > 2.8){
       CH.state = paper.pos !== 0 ? 'WORK' : 'PATROL';
       CH.stateT = 0;
-      if (CH.state === 'PATROL'){ CH.x = 0.5; CH.dir = 1; }
       CH.emotion = 'neutral';
+      if (CH.state === 'PATROL'){
+        for (const m of SQUAD){ m.dir = Math.random() < 0.5 ? -1 : 1; }
+      }
       updateAgentPanel();
     }
   }
   if (CH.speechT > 0) CH.speechT -= dt;
   for (let i = CH.particles.length - 1; i >= 0; i--){
     const p = CH.particles[i];
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 240 * dt; p.life -= dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt;
     if (p.life <= 0) CH.particles.splice(i, 1);
   }
 }
@@ -911,95 +925,170 @@ function startAgentLoop(){
 /* ---------- AGENT DRAW ---------- */
 function drawAgent(){
   const c = canvases.agent; if (!c) return;
-  const W = c.cv.clientWidth || 300, H = c.cv.clientHeight || 240;
+  const W = c.cv.clientWidth || 300, H = c.cv.clientHeight || 250;
   const ctx = c.ctx;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  const groundY = H * 0.78;
+  const groundY = H * 0.80;
+  // grid
   ctx.strokeStyle = 'rgba(0,255,156,.06)'; ctx.lineWidth = 1;
   for (let gx = 0; gx < W; gx += 24){ ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
   for (let gy = 0; gy < H; gy += 24){ ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+  // ground
   ctx.strokeStyle = 'rgba(0,255,156,.4)'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(0, groundY); ctx.lineTo(W, groundY); ctx.stroke();
-  drawTerminal(ctx, W * 0.74, groundY);
-  const cx = CH.x * W;
-  drawHumanoid(ctx, cx, groundY);
+  // terminal on right
+  drawTerminal(ctx, W * 0.86, groundY, CH.pulse);
+  // draw back-to-front humans (sorted by x)
+  const sorted = SQUAD.slice().sort((a,b) => a.x - b.x);
+  for (const m of sorted){
+    drawHuman(ctx, m, groundY, W, H);
+  }
+  // particles
   for (const p of CH.particles){
-    const px = p.x * W, py = groundY - (1 - p.y) * H * 0.5;
-    const alpha = clamp(p.life / p.maxLife, 0, 1);
+    const px = p.x * W, py = groundY - (1 - p.y) * H * 0.55;
     ctx.fillStyle = p.color;
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
     ctx.beginPath(); ctx.arc(px, py, p.size, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
   }
+  // speech bubble from leader
+  const leader = SQUAD[0];
   if (CH.speechT > 0 && CH.speech){
-    drawSpeech(ctx, cx, groundY - 100, CH.speech);
+    drawSpeech(ctx, leader.x * W, groundY - 115, CH.speech);
   }
+  // HUD line
+  ctx.fillStyle = 'rgba(0,255,156,.55)'; ctx.font = '8px monospace'; ctx.textAlign = 'left';
+  ctx.fillText('SQUAD: 4 HUMANS · STATE ' + CH.state + ' · EMOTION ' + CH.emotion.toUpperCase(), 6, 12);
 }
-function drawTerminal(ctx, tx, groundY){
-  const w = 52, h = 34;
-  const x = tx - w / 2, y = groundY - h - 40;
-  ctx.strokeStyle = 'rgba(0,255,156,.5)'; ctx.lineWidth = 1.5;
+function drawTerminal(ctx, tx, groundY, pulse){
+  const w = 54, h = 36;
+  const x = tx - w / 2, y = groundY - h - 46;
+  if (pulse > 0){
+    ctx.strokeStyle = 'rgba(0,255,156,' + (pulse * 0.8) + ')';
+    ctx.lineWidth = 2;
+    const rr = 20 + (1 - pulse) * 60;
+    ctx.beginPath(); ctx.arc(tx, y + h/2, rr, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(0,255,156,.55)'; ctx.lineWidth = 1.5;
   ctx.strokeRect(x, y, w, h);
   ctx.fillStyle = 'rgba(0,255,156,.05)'; ctx.fillRect(x, y, w, h);
   ctx.beginPath(); ctx.moveTo(tx, y + h); ctx.lineTo(tx, groundY); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(tx - 14, groundY); ctx.lineTo(tx + 14, groundY); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(tx - 16, groundY); ctx.lineTo(tx + 16, groundY); ctx.stroke();
   ctx.fillStyle = 'rgba(0,255,156,.8)';
+  const t = Date.now() * 0.004;
   for (let i = 0; i < 4; i++){
-    const lw = 6 + Math.random() * 32;
+    const lw = 8 + ((Math.sin(t + i * 1.7) * 0.5 + 0.5) * 30);
     ctx.fillRect(x + 6, y + 6 + i * 6, lw, 1.5);
   }
   ctx.fillStyle = 'rgba(0,255,156,.6)'; ctx.font = '7px monospace'; ctx.textAlign = 'center';
   ctx.fillText('TERMINAL', tx, groundY + 10);
 }
-function drawHumanoid(ctx, x, groundY){
-  const headR = 9;
-  const torsoLen = 30;
-  const legLen = 28;
-  const isWalk = CH.state === 'PATROL' || CH.state === 'RUSH' || CH.state === 'SLUMP';
-  const isJump = CH.state === 'CELEBRATE';
-  const bob = isWalk ? Math.abs(Math.sin(CH.phase * 2)) * 1.6 : 0;
-  const jump = isJump ? Math.abs(Math.sin(CH.stateT * 6)) * 14 : 0;
-  const hipY = groundY - legLen - bob - jump;
-  const shoulderY = hipY - torsoLen;
-  const headY = shoulderY - headR - 4;
-  const stride = CH.state === 'RUSH' ? 15 : CH.state === 'SLUMP' ? 5 : CH.state === 'PATROL' ? 9 : 0;
-  const legA = Math.sin(CH.phase) * stride;
-  const legB = -legA;
-  let armA = isWalk ? Math.sin(CH.phase) * stride * 0.7 : 0;
-  let armB = -armA;
-  if (CH.state === 'WORK'){
-    armA = Math.sin(CH.stateT * 10) * 3;
-    armB = -Math.sin(CH.stateT * 10) * 3;
+function drawHuman(ctx, m, groundY, W, H){
+  const x = m.x * W;
+  const s = m.scale;
+  const headR = 7.5 * s;
+  const torso = 27 * s;
+  const hipToGround = 34 * s;
+  const isWalk = CH.state === 'PATROL' || CH.state === 'RUSH';
+  const isSlump = CH.state === 'SLUMP';
+  const isCelebrate = CH.state === 'CELEBRATE';
+  const bob = isWalk ? Math.abs(Math.sin(m.phase * 2)) * 1.4 * s : 0;
+  const jump = isCelebrate ? Math.abs(Math.sin(CH.stateT * 6 + m.off * 0.05)) * (10 + (m.off % 4)) * s : 0;
+  const slump = isSlump ? 6 * s : 0;
+  const hipY = groundY - hipToGround - bob - jump + slump;
+  const lean = CH.state === 'RUSH' ? 0.16 : 0;
+  const shoulderY = hipY - torso * Math.cos(lean);
+  const shoulderX = x + Math.sin(lean) * torso;
+  const headY = shoulderY - headR - 4 * s;
+  const headX = shoulderX + Math.sin(lean) * 4 * s;
+
+  // shadow
+  ctx.fillStyle = 'rgba(0,255,156,.12)';
+  ctx.beginPath(); ctx.ellipse(x, groundY + 1, 13 * s, 3 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+  // ---------- LEGS (2-segment human-like) ----------
+  const upper = 17 * s, lower = 17 * s;
+  for (let side = -1; side <= 1; side += 2){
+    const ph = m.phase + (side === 1 ? 0 : Math.PI);
+    let hipAng, kneeBend;
+    if (isWalk){
+      hipAng = Math.sin(ph) * 0.55;
+      const lift = Math.max(0, Math.cos(ph));
+      kneeBend = 0.12 + lift * 0.85;
+    } else if (isSlump){
+      hipAng = 0.02; kneeBend = 0.35;
+    } else {
+      hipAng = 0.04; kneeBend = 0.08;
+    }
+    const kneeX = x + Math.sin(hipAng) * upper;
+    const kneeY = hipY + Math.cos(hipAng) * upper;
+    const lowerAng = hipAng - kneeBend;
+    const footX = kneeX + Math.sin(lowerAng) * lower;
+    let footY = kneeY + Math.cos(lowerAng) * lower;
+    if (footY > groundY) footY = groundY;
+    // leg stroke
+    ctx.strokeStyle = side === 1 ? m.color : 'rgba(0,255,156,.55)';
+    ctx.lineWidth = 2.6 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(kneeX, kneeY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(kneeX, kneeY); ctx.lineTo(footX, footY); ctx.stroke();
+    // foot
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.moveTo(footX, footY); ctx.lineTo(footX + 4 * s * m.dir, footY); ctx.stroke();
   }
-  if (CH.state === 'CELEBRATE'){
-    armA = -18; armB = 18;
+
+  // ---------- TORSO ----------
+  ctx.strokeStyle = m.color; ctx.lineWidth = 4.2 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(shoulderX, shoulderY); ctx.stroke();
+
+  // ---------- ARMS (2-segment, opposite swing) ----------
+  const aUpper = 12 * s, aLower = 11 * s;
+  for (let side = -1; side <= 1; side += 2){
+    const ph = m.phase + (side === 1 ? Math.PI : 0);
+    let shAng, elbowBend;
+    if (isWalk){
+      shAng = Math.sin(ph + Math.PI) * 0.5;
+      elbowBend = 0.25 + Math.max(0, Math.cos(ph + Math.PI)) * 0.5;
+    } else if (isCelebrate){
+      shAng = side === 1 ? -1.6 : 1.6; elbowBend = -0.4;
+    } else if (isSlump){
+      shAng = side * 0.08; elbowBend = 0.1;
+    } else if (CH.state === 'WORK'){
+      shAng = 0.35 + Math.sin(CH.stateT * 12 + side) * 0.18;
+      elbowBend = 0.9;
+    } else {
+      shAng = side * 0.06; elbowBend = 0.12;
+    }
+    const elbowX = shoulderX + Math.sin(shAng) * aUpper;
+    const elbowY = shoulderY + Math.cos(shAng) * aUpper;
+    const foreAng = shAng + elbowBend;
+    const handX = elbowX + Math.sin(foreAng) * aLower;
+    const handY = elbowY + Math.cos(foreAng) * aLower;
+    ctx.strokeStyle = side === 1 ? m.color : 'rgba(0,255,156,.6)';
+    ctx.lineWidth = 2.3 * s;
+    ctx.beginPath(); ctx.moveTo(shoulderX, shoulderY); ctx.lineTo(elbowX, elbowY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(elbowX, elbowY); ctx.lineTo(handX, handY); ctx.stroke();
   }
-  if (CH.state === 'SLUMP'){
-    armA = -4; armB = 4;
-  }
+
+  // ---------- HEAD ----------
   const skin = CH.emotion === 'happy' ? '#7dffcf' : CH.emotion === 'sad' ? '#ff9aa3' : CH.emotion === 'alert' ? '#ffe08a' : '#a7ffd6';
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(0,255,156,.35)';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x + legA, groundY - jump); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x, shoulderY); ctx.lineTo(x + armA, shoulderY + 22); ctx.stroke();
-  ctx.strokeStyle = '#00ff9c';
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x, shoulderY); ctx.stroke();
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(x, hipY); ctx.lineTo(x + legB, groundY - jump); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x, shoulderY); ctx.lineTo(x + armB, shoulderY + 22); ctx.stroke();
   ctx.fillStyle = skin;
-  ctx.beginPath(); ctx.arc(x, headY, headR, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(headX, headY, headR, 0, Math.PI * 2); ctx.fill();
+  // visor/eye
   ctx.fillStyle = '#000';
-  ctx.fillRect(x + 2 * CH.dir, headY - 2, 6 * CH.dir, 3);
-  ctx.strokeStyle = skin;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(x, headY - headR); ctx.lineTo(x, headY - headR - 6); ctx.stroke();
-  ctx.fillStyle = CH.emotion === 'sad' ? '#ff2e4d' : CH.emotion === 'happy' ? '#00ff9c' : CH.emotion === 'alert' ? '#ffb000' : '#00ff9c';
-  ctx.beginPath(); ctx.arc(x, headY - headR - 7, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(0,255,156,.15)';
-  ctx.beginPath(); ctx.ellipse(x, groundY + 1, 14, 3, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillRect(headX + 1.5 * m.dir, headY - 2, 5 * m.dir, 2.5);
+  // hair/helmet line
+  ctx.strokeStyle = m.color; ctx.lineWidth = 1.2 * s;
+  ctx.beginPath(); ctx.arc(headX, headY, headR, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+  // antenna
+  ctx.beginPath(); ctx.moveTo(headX, headY - headR); ctx.lineTo(headX, headY - headR - 5 * s); ctx.stroke();
+  ctx.fillStyle = CH.emotion === 'sad' ? '#ff2e4d' : CH.emotion === 'happy' ? '#00ff9c' : CH.emotion === 'alert' ? '#ffb000' : m.color;
+  ctx.beginPath(); ctx.arc(headX, headY - headR - 6 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+
+  // slump tear drop
+  if (isSlump){
+    ctx.fillStyle = 'rgba(255,46,77,.8)';
+    ctx.beginPath(); ctx.arc(headX + 4 * m.dir, headY + 6 * s, 1.4 * s, 0, Math.PI * 2); ctx.fill();
+  }
 }
 function drawSpeech(ctx, cx, topY, text){
   const lines = text.split('\n');
@@ -1077,12 +1166,12 @@ function openPaper(dir, price, sig){
   paper.balance -= openFee;
   paper.pos = dir; paper.entry = price; paper.margin = margin; paper.notional = notional; paper.lev = lev;
   paper.openFee = openFee; paper.openedT = sig.barT; paper.sym = symbol; paper.int = interval;
+  paper.atr = sig.atr || price * 0.005;
   paper.stop = sig.action === 1 ? price - sig.stopPct * price : price + sig.stopPct * price;
   paper.target = sig.action === 1 ? price + sig.targetPct * price : price - sig.targetPct * price;
   paper.sizingMode = sz.mode;
   log('OPEN ' + (dir === 1 ? 'LONG' : 'SHORT') + ' ' + lev + 'x @ ' + fmt(price) + ' | $' + margin.toFixed(0) + ' | ' + sz.mode);
   savePaper(); updatePnlUI(); updateTradeList();
-  agentOnTradeOpen(dir, price);
   if (config.alert){ flash(dir === 1 ? '#00ff9c' : '#ff2e4d'); if (navigator.vibrate) navigator.vibrate(60); }
   return true;
 }
@@ -1558,26 +1647,25 @@ async function load(){
     if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
     setNet('LOAD');
     $('#price').textContent = '—';
-    const mtfInt = mtfInterval();
-    const [kr, tr, mr] = await Promise.all([
+    const [kr, tr, m15, m1h] = await Promise.all([
       fetch(CFG.rest(symbol, interval, 1000)).then(r => r.json()),
       fetch(CFG.tick(symbol)).then(r => r.json()).catch(() => null),
-      fetch(CFG.rest(symbol, mtfInt, 400)).then(r => r.json()).catch(() => [])
+      fetch(CFG.rest(symbol, '15m', 400)).then(r => r.json()).catch(() => []),
+      fetch(CFG.rest(symbol, '1h', 400)).then(r => r.json()).catch(() => [])
     ]);
     const all = kr.map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5], tbv:+k[9]}));
     closed = all.slice(0, -1);
     forming = all[all.length - 1] || null;
     livePrice = forming ? forming.c : (closed.length ? closed[closed.length - 1].c : 0);
     chg24 = tr ? +tr.priceChangePercentage24h || +tr.priceChangePercent || 0 : 0;
-    const mrClosed = (mr || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
-    if (mtfInt === '15m') mtf15 = mrClosed; else mtf1h = mrClosed;
-    const mtf15T = computeMTFTrend(mtf15, closed, INT_MS[interval], INT_MS['15m']);
-    const mtf1hT = computeMTFTrend(mtf1h, closed, INT_MS[interval], INT_MS['1h']);
-    window._mtf15T = mtf15T; window._mtf1hT = mtf1hT;
+    mtf15 = (m15 || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+    mtf1h = (m1h || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+    window._mtf15T = computeMTFTrend(mtf15, closed, INT_MS[interval], INT_MS['15m']);
+    window._mtf1hT = computeMTFTrend(mtf1h, closed, INT_MS[interval], INT_MS['1h']);
     updatePriceUI();
     drawChart();
     updatePnlUI(); updateTradeList();
-    worker.postMessage({cmd:'init', candles:closed, mtf15T, mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety});
+    worker.postMessage({cmd:'init', candles:closed, mtf15T: window._mtf15T, mtf1hT: window._mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety, regimeFilter: config.regimeFilter});
     connectWS();
     if (!mtfTimer) mtfTimer = setInterval(refreshMTF, 60000);
     if (!tickTimer) tickTimer = setInterval(refreshTicker, 60000);
@@ -1587,10 +1675,12 @@ async function load(){
 async function refreshMTF(){
   if (document.hidden) return;
   try {
-    const mtfInt = mtfInterval();
-    const mr = await fetch(CFG.rest(symbol, mtfInt, 400)).then(r => r.json());
-    const mrClosed = (mr || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
-    if (mtfInt === '15m') mtf15 = mrClosed; else mtf1h = mrClosed;
+    const [m15, m1h] = await Promise.all([
+      fetch(CFG.rest(symbol, '15m', 400)).then(r => r.json()).catch(() => []),
+      fetch(CFG.rest(symbol, '1h', 400)).then(r => r.json()).catch(() => [])
+    ]);
+    mtf15 = (m15 || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+    mtf1h = (m1h || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
     window._mtf15T = computeMTFTrend(mtf15, closed, INT_MS[interval], INT_MS['15m']);
     window._mtf1hT = computeMTFTrend(mtf1h, closed, INT_MS[interval], INT_MS['1h']);
   } catch(_){}
@@ -1628,6 +1718,14 @@ function connectWS(){
 }
 function checkStops(){
   if (paper.pos === 0 || paper.sym !== symbol || paper.int !== interval) return;
+  if (config.trailingStop && paper.atr > 0){
+    if (paper.pos === 1 && livePrice > paper.entry + 1.2 * paper.atr){
+      paper.stop = Math.max(paper.stop, livePrice - 1.2 * paper.atr);
+    }
+    if (paper.pos === -1 && livePrice < paper.entry - 1.2 * paper.atr){
+      paper.stop = Math.min(paper.stop, livePrice + 1.2 * paper.atr);
+    }
+  }
   if (paper.pos === 1){
     if (livePrice <= paper.stop){ closePaper(paper.stop, 'STOP'); return; }
     if (livePrice >= paper.target){ closePaper(paper.target, 'TARGET'); return; }
@@ -1639,7 +1737,7 @@ function checkStops(){
 function onBarClose(){
   window._mtf15T = computeMTFTrend(mtf15, closed, INT_MS[interval], INT_MS['15m']);
   window._mtf1hT = computeMTFTrend(mtf1h, closed, INT_MS[interval], INT_MS['1h']);
-  worker.postMessage({cmd:'bar', candles:closed, mtf15T: window._mtf15T, mtf1hT: window._mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety});
+  worker.postMessage({cmd:'bar', candles:closed, mtf15T: window._mtf15T, mtf1hT: window._mtf1hT, obi, intMs:INT_MS[interval], horizon:HZ[interval], baseThr: config.baseThr, safety: config.safety, regimeFilter: config.regimeFilter});
   drawChart();
 }
 function startRestPoll(){
@@ -1746,21 +1844,22 @@ $('#bt-run').onclick = async () => {
   if (btRunning) return;
   btRunning = true; $('#bt-run').disabled = true; $('#bt-prog').style.width = '0%'; $('#bt-meta').textContent = 'FETCHING 1000 BARS…';
   try {
-    const mtfInt = mtfInterval();
-    const [kr, mr] = await Promise.all([
+    const [kr, m15, m1h] = await Promise.all([
       fetch(CFG.rest(symbol, interval, 1000)).then(r => r.json()),
-      fetch(CFG.rest(symbol, mtfInt, 600)).then(r => r.json()).catch(() => [])
+      fetch(CFG.rest(symbol, '15m', 600)).then(r => r.json()).catch(() => []),
+      fetch(CFG.rest(symbol, '1h', 600)).then(r => r.json()).catch(() => [])
     ]);
     const cs = kr.slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5], tbv:+k[9]}));
-    const mrClosed = (mr || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
-    const mtf15T = computeMTFTrend(mrClosed, cs, INT_MS[interval], INT_MS[mtfInt]);
-    const mtf1hT = new Array(cs.length).fill(0);
+    const mtf15C = (m15 || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+    const mtf1hC = (m1h || []).slice(0, -1).map(k => ({t:+k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[5]}));
+    const mtf15T = computeMTFTrend(mtf15C, cs, INT_MS[interval], INT_MS['15m']);
+    const mtf1hT = computeMTFTrend(mtf1hC, cs, INT_MS[interval], INT_MS['1h']);
     if (!btWorker){
       btWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], {type:'application/javascript'})));
       btWorker.onmessage = onWorkerMsg;
       btWorker.onerror = err => { $('#bt-meta').textContent = 'WORKER ERR: ' + err.message; btRunning = false; $('#bt-run').disabled = false; };
     }
-    btWorker.postMessage({cmd:'bt', candles:cs, mtf15T, mtf1hT, obi, horizon:HZ[interval], intMs:INT_MS[interval], baseThr: config.baseThr, safety: config.safety});
+    btWorker.postMessage({cmd:'bt', candles:cs, mtf15T, mtf1hT, obi, horizon:HZ[interval], intMs:INT_MS[interval], baseThr: config.baseThr, safety: config.safety, regimeFilter: config.regimeFilter});
   } catch(e){ $('#bt-meta').textContent = 'ERR ' + e.message; btRunning = false; $('#bt-run').disabled = false; }
 };
 
@@ -1772,6 +1871,7 @@ $('#h-size').onclick = () => { const arr = ['fixed', 'mart', 'kelly', 'allin']; 
 $('#h-safety').onclick = () => { const arr = [1.05, 1.1, 1.2, 1.3, 1.5]; config.safety = arr[(arr.indexOf(config.safety) + 1) % arr.length]; saveConfig(); syncHack(); };
 $('#h-base').onclick = () => { const arr = [0.55, 0.60, 0.65, 0.70]; config.baseThr = arr[(arr.indexOf(config.baseThr) + 1) % arr.length]; saveConfig(); syncHack(); };
 $('#h-regime').onclick = () => { config.regimeFilter = !config.regimeFilter; saveConfig(); syncHack(); };
+$('#h-trail').onclick = () => { config.trailingStop = !config.trailingStop; saveConfig(); syncHack(); };
 $('#h-risk').onclick = () => { config.riskGuard = !config.riskGuard; saveConfig(); syncHack(); };
 $('#lt-export').onclick = async () => {
   const rows = ['t,sym,int,dir,entry,exit,pCal,pReq,ev,fired,win,net,reason'];
@@ -1799,6 +1899,8 @@ function syncHack(){
   $('#h-base').classList.toggle('on', config.baseThr >= 0.65);
   $('#h-regime').innerHTML = 'REGIME FILTER: <b style="float:right">' + (config.regimeFilter?'ON':'OFF') + '</b>';
   $('#h-regime').classList.toggle('on', config.regimeFilter);
+  $('#h-trail').innerHTML = 'TRAILING STOP: <b style="float:right">' + (config.trailingStop?'ON':'OFF') + '</b>';
+  $('#h-trail').classList.toggle('on', config.trailingStop);
   $('#h-risk').innerHTML = 'RISK GUARD: <b style="float:right">' + (config.riskGuard?'ON':'OFF') + '</b>';
   $('#h-risk').classList.toggle('on', config.riskGuard);
   const sb = $('#sniper-btn'); sb.textContent = 'SNIPER: ' + (config.sniper?'ON':'OFF'); sb.classList.toggle('on', config.sniper);
@@ -1857,7 +1959,7 @@ $$('.tab').forEach(b => {
 });
 
 /* ---------- BOOT ---------- */
-const BOOT = ['HYDRA TRUTH v2.1 + AGENT', 'mount 1000-agent swarm ........ OK', 'init meta-labeler .............. OK', 'arm EV gate .................... OK', 'spawn live avatar .............. OK', '> SYSTEM READY'];
+const BOOT = ['HYDRA TRUTH v2.2 + SQUAD', 'mount 1000-agent swarm ........ OK', 'load MTF 15m + 1h real ........ OK', 'spawn 4 human avatars .......... OK', 'arm EV gate + trailing ......... OK', '> SYSTEM READY'];
 function boot(){
   const el = $('#bootlog'); let out = '', li = 0, ci = 0;
   function step(){
